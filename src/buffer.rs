@@ -20,6 +20,7 @@ impl Buffer {
             #[cfg(debug_assertions)]
             name: "Default".to_string(),
             data: &[],
+			size: None,
             usage: vk::BufferUsageFlags::empty(),
             memory_location: vk::MemoryPropertyFlags::empty()
         }
@@ -71,6 +72,7 @@ pub struct BufferBuilder<'a, T> {
     #[cfg(debug_assertions)]
     name: String,
     data: &'a [T],
+	size: Option<u64>,
     usage: vk::BufferUsageFlags,
     memory_location: vk::MemoryPropertyFlags
 }
@@ -92,6 +94,16 @@ impl<'a, T> BufferBuilder<'a, T> {
         self
     }
 
+	/// size in bytes
+	/// 
+	/// if not set, it will be set to the size of the data
+	/// 
+	/// if set, overwrites size of buffer no matter if data is given
+	pub fn with_size(mut self, size: u64) -> Self {
+		self.size = Some(size);
+		self
+	}
+
     pub fn with_usage(mut self, usage: vk::BufferUsageFlags) -> Self {
         self.usage = usage;
         self
@@ -107,11 +119,15 @@ impl<'a, T> BufferBuilder<'a, T> {
     /// write_on_creation - if true, the buffer will be written to on creation
     pub fn build(self, vust: &Vust, write_on_creation: bool) -> Buffer {
         unsafe {
-            let buffer_create_info = vk::BufferCreateInfo::builder()
+            let mut buffer_create_info = vk::BufferCreateInfo::builder()
                 .size(size_of_val(self.data) as u64)
                 .usage(self.usage)
                 .sharing_mode(vk::SharingMode::EXCLUSIVE)
-                .build();
+				.build();
+
+			if let Some(size) = self.size {
+				buffer_create_info.size = size;
+			}
 
             let buffer = vust.device.create_buffer(&buffer_create_info, None).unwrap();
 
