@@ -83,14 +83,6 @@ pub enum SurfaceCreateInfo {
         hinstance: *const std::ffi::c_void,
         hwnd: *const std::ffi::c_void
     },
+    Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
     None
-}
-
-impl SurfaceCreateInfo {
-    pub fn into_win32(self) -> (*const std::ffi::c_void, *const std::ffi::c_void) {
-        match self {
-            SurfaceCreateInfo::Win32 { hinstance, hwnd } => (hinstance, hwnd),
-            _ => panic!("surface create info is either None, or not supported yet")
-        }
-    }
 }

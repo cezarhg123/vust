@@ -1,7 +1,7 @@
 use std::{collections::HashMap, ffi::{CStr, CString}, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Arc, Mutex}};
 use ash::{extensions, vk};
 use gpu_allocator::vulkan::{Allocation, Allocator, AllocatorCreateDesc};
-use crate::{create_info::{self, VustCreateInfo}, descriptor::Descriptor, pipeline::GraphicsPipeline, vust_command::{DestroyBuffer, DestroyTexture, VustCommand}, write_descriptor_info::WriteDescriptorInfo, Vust};
+use crate::{Vust, create_info::{self, SurfaceCreateInfo, VustCreateInfo}, descriptor::Descriptor, pipeline::GraphicsPipeline, vust_command::{DestroyBuffer, DestroyTexture, VustCommand}, write_descriptor_info::WriteDescriptorInfo};
 
 pub(super) struct InternalVust {
     entry: ash::Entry,
@@ -176,22 +176,35 @@ impl InternalVust {
 
             let surface_util = extensions::khr::Surface::new(&entry, &instance);
 
-            let surface;
+            let surface = match create_info.surface_create_info {
+                SurfaceCreateInfo::Win32 { hinstance, hwnd} => {
+                    let win32_surface_util = extensions::khr::Win32Surface::new(&entry, &instance);
+        
+                    let surface = win32_surface_util.create_win32_surface(
+                        &vk::Win32SurfaceCreateInfoKHR::builder()
+                            .hinstance(hinstance)
+                            .hwnd(hwnd)
+                            .build(),
+                            None
+                    ).unwrap();
+                    println!("created win32 vulkan surface");
+                    surface
+                },
+                SurfaceCreateInfo::Wayland { display, surface } => {
+                    let wayland_surface_util = extensions::khr::WaylandSurface::new(&entry, &instance);
 
-            #[cfg(target_os = "windows")] {
-                let (hinstance, hwnd) = create_info.surface_create_info.into_win32();
-                let win32_surface_util = extensions::khr::Win32Surface::new(&entry, &instance);
-
-                surface = win32_surface_util.create_win32_surface(
-                    &vk::Win32SurfaceCreateInfoKHR::builder()
-                        .hinstance(hinstance)
-                        .hwnd(hwnd)
-                        .build(),
-                    None
-                ).unwrap();
-
-                println!("created win32 vulkan surface");
-            }
+                    let surface = wayland_surface_util.create_wayland_surface(
+                        &vk::WaylandSurfaceCreateInfoKHR::builder()
+                            .display(display)
+                            .surface(surface)
+                            .build(),
+                        None
+                    ).unwrap();
+                    println!("created wayland vulkan surface");
+                    surface
+                },
+                _ => panic!("unsupported surface type")
+            };
 
             let swapchain_util = extensions::khr::Swapchain::new(&instance, &device);
 

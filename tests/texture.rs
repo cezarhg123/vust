@@ -5,6 +5,8 @@ use ash::vk;
 use glfw::fail_on_errors;
 use image::GenericImageView;
 use vust::{buffer::Buffer, create_info::VustCreateInfo, pipeline::{DescriptorSetBinding, DescriptorSetLayout, GraphicsPipeline}, texture::Texture, write_descriptor_info::WriteDescriptorInfo, Vust};
+
+#[cfg(target_os = "windows")]
 use winapi::um::libloaderapi::GetModuleHandleW;
 
 #[test]
@@ -14,17 +16,27 @@ fn texture() {
     glfw.window_hint(glfw::WindowHint::ClientApi(glfw::ClientApiHint::NoApi));
 
     let (window, _) = glfw.create_window(800, 600, "Texture Test", glfw::WindowMode::Windowed).unwrap();
+    
+    let mut surface_create_info = vust::create_info::SurfaceCreateInfo::None;
+    #[cfg(target_os = "windows")] {
+        surface_create_info = vust::create_info::SurfaceCreateInfo::Win32 {
+            hinstance: unsafe { GetModuleHandleW(null()).cast() },
+            hwnd: window.get_win32_window()
+        };
+    }
+
+    #[cfg(target_os = "linux")] {
+        surface_create_info = vust::create_info::SurfaceCreateInfo::Wayland {
+            display: glfw.get_wayland_display(),
+            surface: window.get_wayland_window()
+        };
+    }
 
     let vust_create_info = VustCreateInfo::default()
         .with_app_name("Texture Test")
         .with_app_version(vust::make_api_version(0, 0, 1, 0))
         .with_extensions(glfw.get_required_instance_extensions().unwrap())
-        .with_surface_create_info(
-            vust::create_info::SurfaceCreateInfo::Win32 {
-                hinstance: unsafe { GetModuleHandleW(null()).cast() },
-                hwnd: window.get_win32_window()
-            }
-        )
+        .with_surface_create_info(surface_create_info)
         .with_framebuffer_size((window.get_framebuffer_size().0 as usize, window.get_framebuffer_size().1 as usize));
 
     let (mut vust, vust_syncer) = Vust::new(vust_create_info);
