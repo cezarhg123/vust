@@ -1,0 +1,108 @@
+//! everything in the module is related to the vust instance on the render thread
+
+use std::{error::Error, ffi::{CStr, CString}, str::FromStr};
+use ash::vk;
+use crate::{create_info::VustCreateInfo, log::Log, version::Version};
+
+pub(crate) struct Vust {
+
+}
+
+impl Vust {
+    pub const NAME: &'static str = "Vust";
+    pub const C_NAME: &'static CStr = unsafe {
+        CStr::from_bytes_with_nul_unchecked(b"Vust\0")
+    };
+
+    pub const VERSION: Version = Version::new();
+
+    pub fn new(create_info: VustCreateInfo) -> Result<(), Box<dyn Error>> {
+        unsafe {
+            let entry = ash::Entry::load()?;
+            Log::log("Loaded ash entry");
+
+            let instance = match create_vk_instance(
+                &entry,
+                create_info.app_name,
+                vk::make_api_version(
+                    0,
+                    create_info.app_version.0,
+                    create_info.app_version.1,
+                    create_info.app_version.2,
+                ),
+                create_info.enabled_extensions
+            ) {
+                Ok(instance) => instance,
+                Err(result) => {
+                    // return format!("{:#?}", result);
+                    return Err(Box::new(result));
+                }
+            };
+            Log::log("Created vulkan instance");
+        }
+
+        Ok(())
+    }
+}
+
+fn create_vk_instance(
+    entry: &ash::Entry,
+    app_name: String,
+    app_vk_version: u32,
+    mut enabled_extensions: Vec<String>
+) -> Result<ash::Instance, vk::Result> {
+    let app_name = CString::from_str(&app_name).unwrap();
+    let app_info = vk::ApplicationInfo::default()
+        .application_name(&app_name)
+        .application_version(app_vk_version)
+        .engine_name(Vust::C_NAME)
+        .engine_version(Vust::VERSION.to_vk_version())
+        .api_version(vk::make_api_version(0, 1, 3, 0));
+
+    
+    let mut enabled_layers: Vec<String> = Vec::new();
+
+    // enable debug utils and validation layers in debug build
+    #[cfg(debug_assertions)] {
+        enabled_extensions.push("VK_EXT_debug_utils".to_string());
+
+        enabled_layers.push("VK_LAYER_KHRONOS_validation".to_string());
+    }
+
+    Log::log("Enabled Extensions: ");
+    for ext in &enabled_extensions {
+        Log::log(&format!("\t{}", ext));
+    }
+
+    Log::log("Enabled Layers: ");
+    for layer in &enabled_layers {
+        Log::log(&format!("\t{}", layer));
+    }
+
+    unsafe {
+        let enabled_extensions: Vec<CString> = enabled_extensions.into_iter()
+            .map(|ext| CString::from_str(&ext).unwrap())
+            .collect();
+
+        let enabled_extension_ptrs: Vec<*const i8> = enabled_extensions.iter()
+            .map(|ext| ext.as_ptr())
+            .collect();
+
+        let enabled_layers: Vec<CString> = enabled_layers.into_iter()
+            .map(|layer| CString::from_str(&layer).unwrap())
+            .collect();
+    
+        let enabled_layers_ptrs: Vec<*const i8> = enabled_layers.iter()
+            .map(|layer| layer.as_ptr())
+            .collect();
+
+        entry.create_instance(
+            &vk::InstanceCreateInfo::default()
+                .application_info(&app_info)
+                .enabled_extension_names(&enabled_extension_ptrs)
+                .enabled_layer_names(&enabled_layers_ptrs),
+            None
+        )
+    }
+
+}
