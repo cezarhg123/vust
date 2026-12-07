@@ -1,3 +1,5 @@
+#![allow(unsafe_op_in_unsafe_fn)]
+
 pub mod version;
 pub mod internal;
 pub mod create_info;
@@ -11,15 +13,15 @@ pub struct VustHandle {
 }
 
 impl VustHandle {
-    pub fn new(create_info: VustCreateInfo) -> VustHandle {
-        Log::init();
+	pub fn new(create_info: VustCreateInfo) -> VustHandle {
+		Log::init();
 
-        let vust = Vust::new(create_info).unwrap();
+		let vust = Vust::new(create_info).unwrap();
 
-        Self {
+		Self {
 
-        }
-    }
+		}
+	}
 }
 
 
