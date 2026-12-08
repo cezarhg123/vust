@@ -12,7 +12,9 @@ pub(crate) struct Vust {
 	#[cfg(debug_assertions)]
 	debug_util_loader: ext::debug_utils::Instance,
 	#[cfg(debug_assertions)]
-	debug_messenger: vk::DebugUtilsMessengerEXT
+	debug_messenger: vk::DebugUtilsMessengerEXT,
+
+	physical_device: PhysicalDevice
 }
 
 impl Vust {
@@ -46,6 +48,10 @@ impl Vust {
 			#[cfg(debug_assertions)]
 			Log::log("Created vulkan debug messenger");
 
+			let physical_device = choose_physical_device(&instance, create_info.physical_device_finder_function.get_function());
+			Log::log(&format!("Chosen physical device: {}", physical_device.info.name));
+
+
 			Ok(Vust {
 				entry,
 				instance,
@@ -53,7 +59,9 @@ impl Vust {
 				#[cfg(debug_assertions)]
 				debug_util_loader,
 				#[cfg(debug_assertions)]
-				debug_messenger
+				debug_messenger,
+
+				physical_device
 			})
 		}
 	}
@@ -175,9 +183,78 @@ unsafe extern "system" fn vulkan_debug_callback(
 		std::ffi::CStr::from_ptr(callback_data.p_message).to_string_lossy()
 	};
 
-	println!(
-		"{message_severity:?}:\n{message_type:?} [{message_id_name} ({message_id_number})] : {message}\n",
+	let msg= format!(
+		"[VULKAN CALLBACK] {message_severity:?}:\n{message_type:?} [{message_id_name} ({message_id_number})] : {message}\n",
 	);
 
+	Log::log(&msg);
+
 	vk::FALSE
+}
+
+#[derive(Debug, Clone)]
+pub enum PhysicalDeviceType {
+	Discrete,
+	Integrated,
+	Other
+}
+
+/// Struct to hold basic info about a physical device
+#[derive(Debug, Clone)]
+pub struct PhysicalDeviceInfo {
+	pub vendor_id: u32,
+	pub device_id: u32,
+	pub name: String,
+	pub device_type: PhysicalDeviceType,
+	pub vram: u64
+}
+
+pub struct PhysicalDevice {
+	pub handle: vk::PhysicalDevice,
+	pub info: PhysicalDeviceInfo
+}
+
+unsafe fn choose_physical_device(instance: &ash::Instance, finder_func: fn(&[PhysicalDeviceInfo]) -> PhysicalDeviceInfo) -> PhysicalDevice {
+	let physical_devices = instance.enumerate_physical_devices().unwrap();
+
+	let physical_device_infos: Vec<PhysicalDeviceInfo> = physical_devices.iter().map(|physical_device| {
+		let device_properties = instance.get_physical_device_properties(*physical_device);
+		let device_memory_properties = instance.get_physical_device_memory_properties(*physical_device);
+		
+		let mut vram = 0;
+
+		for heap in device_memory_properties.memory_heaps {
+			if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
+				vram += heap.size;
+			}
+		}
+
+		let name = CStr::from_ptr(&device_properties.device_name[0] as *const i8);
+		let name = String::from(name.to_str().unwrap());
+
+		let physical_device_type = match device_properties.device_type {
+			vk::PhysicalDeviceType::DISCRETE_GPU => PhysicalDeviceType::Discrete,
+			vk::PhysicalDeviceType::INTEGRATED_GPU => PhysicalDeviceType::Integrated,
+			_ => PhysicalDeviceType::Other
+		};
+
+		PhysicalDeviceInfo {
+			vendor_id: device_properties.vendor_id,
+			device_id: device_properties.device_id,
+			name,
+			device_type: physical_device_type,
+			vram
+		}
+	}).collect();
+
+	let chosen_device_info = finder_func(&physical_device_infos);
+
+	PhysicalDevice {
+		handle: physical_devices.into_iter().find(|physical_device| {
+			let properties = instance.get_physical_device_properties(*physical_device);
+	
+			properties.vendor_id == chosen_device_info.vendor_id && properties.device_id == chosen_device_info.device_id
+		}).unwrap(),
+		info: chosen_device_info
+	}
 }

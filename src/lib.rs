@@ -1,11 +1,11 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
-pub mod version;
-pub mod internal;
 pub mod create_info;
-pub mod log;
 
-use std::ffi::CStr;
+mod log;
+mod internal;
+mod version;
+
 use crate::{create_info::VustCreateInfo, internal::Vust, log::Log, version::Version};
 
 pub struct VustHandle {
