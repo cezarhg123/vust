@@ -14,7 +14,11 @@ pub(crate) struct Vust {
 	#[cfg(debug_assertions)]
 	debug_messenger: vk::DebugUtilsMessengerEXT,
 
-	physical_device: PhysicalDevice
+	physical_device: PhysicalDevice,
+
+	device: ash::Device,
+	graphics_queue: vk::Queue,
+	graphics_queue_family_index: u32
 }
 
 impl Vust {
@@ -51,6 +55,9 @@ impl Vust {
 			let physical_device = choose_physical_device(&instance, create_info.physical_device_finder_function.get_function());
 			Log::log(&format!("Chosen physical device: {}", physical_device.info.name));
 
+			let (device, graphics_queue, graphics_queue_family_index) = create_device_and_queue(&instance, physical_device.handle);
+			Log::log("Created vulkan logical device and graphics queue");
+
 
 			Ok(Vust {
 				entry,
@@ -61,7 +68,11 @@ impl Vust {
 				#[cfg(debug_assertions)]
 				debug_messenger,
 
-				physical_device
+				physical_device,
+
+				device,
+				graphics_queue,
+				graphics_queue_family_index
 			})
 		}
 	}
@@ -70,6 +81,7 @@ impl Vust {
 impl Drop for Vust {
 	fn drop(&mut self) {
 		unsafe {
+			self.device.destroy_device(None);
 			#[cfg(debug_assertions)]
 			self.debug_util_loader.destroy_debug_utils_messenger(self.debug_messenger, None);
 			self.instance.destroy_instance(None);
@@ -257,4 +269,42 @@ unsafe fn choose_physical_device(instance: &ash::Instance, finder_func: fn(&[Phy
 		}).unwrap(),
 		info: chosen_device_info
 	}
+}
+
+unsafe fn create_device_and_queue(instance: &ash::Instance, physical_device_handle: vk::PhysicalDevice) -> (ash::Device, vk::Queue, u32) {
+	let queue_families = instance.get_physical_device_queue_family_properties(physical_device_handle);
+
+	let (graphics_queue_family_index, _) = queue_families
+		.into_iter()
+		.enumerate()
+		.find(|(index, queue_family)| queue_family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+		.unwrap();
+
+	let graphics_queue_family_index = graphics_queue_family_index as u32;
+
+	let enabled_device_extensions = [
+		CString::new("VK_KHR_swapchain").unwrap()
+	];
+	let enabled_device_extension_ptrs: Vec<*const i8> = enabled_device_extensions.iter().map(|ext| ext.as_ptr()).collect();
+
+	let queue_create_infos = vec![
+		vk::DeviceQueueCreateInfo::default()
+			.queue_family_index(graphics_queue_family_index)
+			.queue_priorities(&[1.0])
+	];
+
+	let physical_device_features = instance.get_physical_device_features(physical_device_handle);
+
+	let device = instance.create_device(
+		physical_device_handle,
+		&vk::DeviceCreateInfo::default()
+			.queue_create_infos(&queue_create_infos)
+			.enabled_extension_names(&enabled_device_extension_ptrs)
+			.enabled_features(&physical_device_features),
+		None
+	).unwrap();
+
+	let queue = device.get_device_queue(graphics_queue_family_index, 0);
+
+	(device, queue, graphics_queue_family_index)
 }
