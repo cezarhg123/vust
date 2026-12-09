@@ -8,7 +8,8 @@ pub struct VustCreateInfo {
 	/// Function pointer to choose a physical device
 	/// 
 	/// To implement your own function, look at `PhysicalDeviceFinderFunction::Custom` for more info
-	pub physical_device_finder_function: PhysicalDeviceFinderFunction
+	pub physical_device_finder_function: PhysicalDeviceFinderFunction,
+	pub surface_create_platform: SurfaceCreatePlatform
 }
 
 pub enum PhysicalDeviceFinderFunction {
@@ -56,4 +57,16 @@ impl PhysicalDeviceFinderFunction {
 			PhysicalDeviceFinderFunction::Custom(func) => *func,
 		}
 	}
+}
+
+pub enum SurfaceCreatePlatform {
+	Win32 {
+		hinstance: *const std::ffi::c_void,		
+		hwnd: *const std::ffi::c_void,		
+	},
+	Wayland {
+		display: *const std::ffi::c_void,
+		surface: *const std::ffi::c_void
+	},
+
 }

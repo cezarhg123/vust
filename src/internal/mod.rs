@@ -1,9 +1,9 @@
 //! everything in the module is related to the vust instance on the render thread
 
 use std::{error::Error, ffi::{CStr, CString}, str::FromStr};
-use ash::vk;
+use ash::{khr, vk::{self, Handle}};
 use ash::ext;
-use crate::{create_info::VustCreateInfo, log::Log, version::Version};
+use crate::{create_info::{SurfaceCreatePlatform, VustCreateInfo}, log::Log, version::Version};
 
 pub(crate) struct Vust {
 	entry: ash::Entry,
@@ -18,7 +18,10 @@ pub(crate) struct Vust {
 
 	device: ash::Device,
 	graphics_queue: vk::Queue,
-	graphics_queue_family_index: u32
+	graphics_queue_family_index: u32,
+
+	surface_util: khr::surface::Instance,
+	surface: vk::SurfaceKHR
 }
 
 impl Vust {
@@ -58,6 +61,8 @@ impl Vust {
 			let (device, graphics_queue, graphics_queue_family_index) = create_device_and_queue(&instance, physical_device.handle);
 			Log::log("Created vulkan logical device and graphics queue");
 
+			let (surface_util, surface) = create_surface(create_info.surface_create_platform, &entry, &instance);
+
 
 			Ok(Vust {
 				entry,
@@ -72,7 +77,10 @@ impl Vust {
 
 				device,
 				graphics_queue,
-				graphics_queue_family_index
+				graphics_queue_family_index,
+				
+				surface_util,
+				surface
 			})
 		}
 	}
@@ -81,6 +89,7 @@ impl Vust {
 impl Drop for Vust {
 	fn drop(&mut self) {
 		unsafe {
+			self.surface_util.destroy_surface(self.surface, None);
 			self.device.destroy_device(None);
 			#[cfg(debug_assertions)]
 			self.debug_util_loader.destroy_debug_utils_messenger(self.debug_messenger, None);
@@ -307,4 +316,37 @@ unsafe fn create_device_and_queue(instance: &ash::Instance, physical_device_hand
 	let queue = device.get_device_queue(graphics_queue_family_index, 0);
 
 	(device, queue, graphics_queue_family_index)
+}
+
+unsafe fn create_surface(surface_create_platform: SurfaceCreatePlatform, entry: &ash::Entry, instance: &ash::Instance) -> (khr::surface::Instance, vk::SurfaceKHR) {
+	let surface_util = khr::surface::Instance::new(entry, instance);
+
+	let surface = match surface_create_platform {
+		SurfaceCreatePlatform::Win32 { hinstance, hwnd } => {
+			let win32_surface_util = khr::win32_surface::Instance::new(&entry, &instance);
+        
+            let surface = win32_surface_util.create_win32_surface(
+                &vk::Win32SurfaceCreateInfoKHR::default()
+                    .hinstance(hinstance as isize)
+                    .hwnd(hwnd as isize),
+                    None
+            ).unwrap();
+            Log::log("Created win32 vulkan surface");
+            surface
+		},
+		SurfaceCreatePlatform::Wayland { display, surface } => {
+			let wayland_surface_util = khr::wayland_surface::Instance::new(&entry, &instance);
+
+            let surface = wayland_surface_util.create_wayland_surface(
+                &vk::WaylandSurfaceCreateInfoKHR::default()
+                    .display(display.cast_mut())
+                    .surface(surface.cast_mut()),
+                None
+            ).unwrap();
+            Log::log("Created wayland vulkan surface");
+            surface
+		},
+	};
+
+	(surface_util, surface)
 }

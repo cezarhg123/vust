@@ -12,6 +12,6 @@ gpu-allocator = "0.26.0"
 
 [dev-dependencies]
 winapi = "0.3.9"
-glfw = "0.60.0"
+glfw = { version = "0.60.0", features = ["vulkan"] }
 glm = { version = "0.19.0", package = "nalgebra-glm" }
 image = "0.25.2"
