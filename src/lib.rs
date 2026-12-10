@@ -16,7 +16,13 @@ impl VustHandle {
 	pub fn new(create_info: VustCreateInfo) -> VustHandle {
 		Log::init();
 
-		let vust = Vust::new(create_info).unwrap();
+		let vust = match Vust::new(create_info) {
+			Ok(v) => v,
+			Err(err) => {
+				Log::log(&err.to_string());
+				panic!();
+			}
+		};
 
 		Self {
 

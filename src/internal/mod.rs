@@ -1,27 +1,39 @@
 //! everything in the module is related to the vust instance on the render thread
 
+#[cfg(debug_assertions)]
+mod debug_util;
+
+mod swapchain;
+mod physical_device;
+mod logical_device;
+mod surface;
+mod queue;
+
+pub use physical_device::{PhysicalDeviceInfo, PhysicalDeviceType};
 use std::{error::Error, ffi::{CStr, CString}, str::FromStr};
 use ash::{khr, vk::{self, Handle}};
 use ash::ext;
-use crate::{create_info::{SurfaceCreatePlatform, VustCreateInfo}, log::Log, version::Version};
+#[cfg(debug_assertions)]
+use crate::internal::debug_util::DebugUtilMessenger;
+use crate::{create_info::{SurfaceCreatePlatform, VustCreateInfo}, internal::{logical_device::LogicalDevice, physical_device::PhysicalDevice, surface::Surface}, log::Log, version::Version};
+
+/// Required vulkan extensions are physical device needs to have, as well as the extensions enabled on a logical device
+pub const REQUIRED_VK_EXTENSIONS: [&CStr; 1] = [
+	khr::swapchain::NAME
+];
 
 pub(crate) struct Vust {
 	entry: ash::Entry,
 	instance: ash::Instance,
 
 	#[cfg(debug_assertions)]
-	debug_util_loader: ext::debug_utils::Instance,
-	#[cfg(debug_assertions)]
-	debug_messenger: vk::DebugUtilsMessengerEXT,
+	debug_util_messenger: DebugUtilMessenger,
+
+	surface: Surface,
 
 	physical_device: PhysicalDevice,
 
-	device: ash::Device,
-	graphics_queue: vk::Queue,
-	graphics_queue_family_index: u32,
-
-	surface_util: khr::surface::Instance,
-	surface: vk::SurfaceKHR
+	device: LogicalDevice
 }
 
 impl Vust {
@@ -51,36 +63,44 @@ impl Vust {
 			Log::log("Created vulkan instance");
 
 			#[cfg(debug_assertions)]
-			let (debug_util_loader, debug_messenger) = create_debug_messenger(&entry, &instance)?;
-			#[cfg(debug_assertions)]
-			Log::log("Created vulkan debug messenger");
+			let debug_util_messenger = DebugUtilMessenger::new(&entry, &instance)?;
 
-			let physical_device = choose_physical_device(&instance, create_info.physical_device_finder_function.get_function());
-			Log::log(&format!("Chosen physical device: {}", physical_device.info.name));
+			let surface = Surface::new(create_info.surface_create_platform, &entry, &instance);
+			
+			let physical_device = PhysicalDevice::new(&instance, create_info.physical_device_finder_function.get_function());
 
-			let (device, graphics_queue, graphics_queue_family_index) = create_device_and_queue(&instance, physical_device.handle);
-			Log::log("Created vulkan logical device and graphics queue");
+			let queue_family_index = queue::find_queue_family_index(&instance, &physical_device, &surface);
+			let queue_family_index = match queue_family_index {
+				Some(i) => i,
+				None => {
+					return Err("No valid queue family exists".into());
+				}
+			};
+			Log::log(&format!("Using queue family: {queue_family_index}"));
 
-			let (surface_util, surface) = create_surface(create_info.surface_create_platform, &entry, &instance);
-
+			let device = LogicalDevice::new(
+				&instance,
+				&physical_device,
+				vk::PhysicalDeviceFeatures::default(),
+				&[
+					ash::khr::swapchain::NAME.to_owned()
+				],
+				queue_family_index
+			);
+			Log::log(&format!("Created vulkan logical device"));
 
 			Ok(Vust {
 				entry,
 				instance,
 
 				#[cfg(debug_assertions)]
-				debug_util_loader,
-				#[cfg(debug_assertions)]
-				debug_messenger,
+				debug_util_messenger,
+
+				surface,
 
 				physical_device,
 
-				device,
-				graphics_queue,
-				graphics_queue_family_index,
-				
-				surface_util,
-				surface
+				device
 			})
 		}
 	}
@@ -89,10 +109,10 @@ impl Vust {
 impl Drop for Vust {
 	fn drop(&mut self) {
 		unsafe {
-			self.surface_util.destroy_surface(self.surface, None);
-			self.device.destroy_device(None);
+			self.device.destroy_device();
+			self.surface.destroy();
 			#[cfg(debug_assertions)]
-			self.debug_util_loader.destroy_debug_utils_messenger(self.debug_messenger, None);
+			self.debug_util_messenger.destroy();
 			self.instance.destroy_instance(None);
 		}	
 	}
@@ -117,7 +137,7 @@ fn create_vk_instance(
 
 	// enable debug utils and validation layers in debug build
 	#[cfg(debug_assertions)] {
-		enabled_extensions.push("VK_EXT_debug_utils".to_string());
+		enabled_extensions.push(ext::debug_utils::NAME.to_str().unwrap().to_string());
 
 		enabled_layers.push("VK_LAYER_KHRONOS_validation".to_string());
 	}
@@ -157,196 +177,4 @@ fn create_vk_instance(
 			None
 		)
 	}
-}
-
-#[cfg(debug_assertions)]
-unsafe fn create_debug_messenger(entry: &ash::Entry, instance: &ash::Instance) -> Result<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT), vk::Result> {
-	let debug_util_loader = ext::debug_utils::Instance::new(entry, instance);
-
-	let create_info = vk::DebugUtilsMessengerCreateInfoEXT::default()
-		.message_severity(
-			vk::DebugUtilsMessageSeverityFlagsEXT::ERROR |
-			vk::DebugUtilsMessageSeverityFlagsEXT::WARNING |
-			vk::DebugUtilsMessageSeverityFlagsEXT::INFO |
-			vk::DebugUtilsMessageSeverityFlagsEXT::VERBOSE
-		)
-		.message_type(
-			vk::DebugUtilsMessageTypeFlagsEXT::GENERAL |
-			vk::DebugUtilsMessageTypeFlagsEXT::PERFORMANCE |
-			vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION
-		)
-		.pfn_user_callback(Some(vulkan_debug_callback));
-	
-	debug_util_loader.create_debug_utils_messenger(&create_info, None)
-		.map(|debug_messenger| (debug_util_loader, debug_messenger))
-}
-
-/// yoinked from ash examples
-#[cfg(debug_assertions)]
-unsafe extern "system" fn vulkan_debug_callback(
-	message_severity: vk::DebugUtilsMessageSeverityFlagsEXT,
-	message_type: vk::DebugUtilsMessageTypeFlagsEXT,
-	p_callback_data: *const vk::DebugUtilsMessengerCallbackDataEXT,
-	_user_data: *mut std::os::raw::c_void,
-) -> vk::Bool32 {
-	let callback_data = *p_callback_data;
-	let message_id_number = callback_data.message_id_number;
-
-	let message_id_name = if callback_data.p_message_id_name.is_null() {
-		std::borrow::Cow::from("")
-	} else {
-		std::ffi::CStr::from_ptr(callback_data.p_message_id_name).to_string_lossy()
-	};
-
-	let message = if callback_data.p_message.is_null() {
-		std::borrow::Cow::from("")
-	} else {
-		std::ffi::CStr::from_ptr(callback_data.p_message).to_string_lossy()
-	};
-
-	let msg= format!(
-		"[VULKAN CALLBACK] {message_severity:?}:\n{message_type:?} [{message_id_name} ({message_id_number})] : {message}\n",
-	);
-
-	Log::log(&msg);
-
-	vk::FALSE
-}
-
-#[derive(Debug, Clone)]
-pub enum PhysicalDeviceType {
-	Discrete,
-	Integrated,
-	Other
-}
-
-/// Struct to hold basic info about a physical device
-#[derive(Debug, Clone)]
-pub struct PhysicalDeviceInfo {
-	pub vendor_id: u32,
-	pub device_id: u32,
-	pub name: String,
-	pub device_type: PhysicalDeviceType,
-	pub vram: u64
-}
-
-pub struct PhysicalDevice {
-	pub handle: vk::PhysicalDevice,
-	pub info: PhysicalDeviceInfo
-}
-
-unsafe fn choose_physical_device(instance: &ash::Instance, finder_func: fn(&[PhysicalDeviceInfo]) -> PhysicalDeviceInfo) -> PhysicalDevice {
-	let physical_devices = instance.enumerate_physical_devices().unwrap();
-
-	let physical_device_infos: Vec<PhysicalDeviceInfo> = physical_devices.iter().map(|physical_device| {
-		let device_properties = instance.get_physical_device_properties(*physical_device);
-		let device_memory_properties = instance.get_physical_device_memory_properties(*physical_device);
-		
-		let mut vram = 0;
-
-		for heap in device_memory_properties.memory_heaps {
-			if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
-				vram += heap.size;
-			}
-		}
-
-		let name = CStr::from_ptr(&device_properties.device_name[0] as *const i8);
-		let name = String::from(name.to_str().unwrap());
-
-		let physical_device_type = match device_properties.device_type {
-			vk::PhysicalDeviceType::DISCRETE_GPU => PhysicalDeviceType::Discrete,
-			vk::PhysicalDeviceType::INTEGRATED_GPU => PhysicalDeviceType::Integrated,
-			_ => PhysicalDeviceType::Other
-		};
-
-		PhysicalDeviceInfo {
-			vendor_id: device_properties.vendor_id,
-			device_id: device_properties.device_id,
-			name,
-			device_type: physical_device_type,
-			vram
-		}
-	}).collect();
-
-	let chosen_device_info = finder_func(&physical_device_infos);
-
-	PhysicalDevice {
-		handle: physical_devices.into_iter().find(|physical_device| {
-			let properties = instance.get_physical_device_properties(*physical_device);
-	
-			properties.vendor_id == chosen_device_info.vendor_id && properties.device_id == chosen_device_info.device_id
-		}).unwrap(),
-		info: chosen_device_info
-	}
-}
-
-unsafe fn create_device_and_queue(instance: &ash::Instance, physical_device_handle: vk::PhysicalDevice) -> (ash::Device, vk::Queue, u32) {
-	let queue_families = instance.get_physical_device_queue_family_properties(physical_device_handle);
-
-	let (graphics_queue_family_index, _) = queue_families
-		.into_iter()
-		.enumerate()
-		.find(|(index, queue_family)| queue_family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
-		.unwrap();
-
-	let graphics_queue_family_index = graphics_queue_family_index as u32;
-
-	let enabled_device_extensions = [
-		CString::new("VK_KHR_swapchain").unwrap()
-	];
-	let enabled_device_extension_ptrs: Vec<*const i8> = enabled_device_extensions.iter().map(|ext| ext.as_ptr()).collect();
-
-	let queue_create_infos = vec![
-		vk::DeviceQueueCreateInfo::default()
-			.queue_family_index(graphics_queue_family_index)
-			.queue_priorities(&[1.0])
-	];
-
-	let physical_device_features = instance.get_physical_device_features(physical_device_handle);
-
-	let device = instance.create_device(
-		physical_device_handle,
-		&vk::DeviceCreateInfo::default()
-			.queue_create_infos(&queue_create_infos)
-			.enabled_extension_names(&enabled_device_extension_ptrs)
-			.enabled_features(&physical_device_features),
-		None
-	).unwrap();
-
-	let queue = device.get_device_queue(graphics_queue_family_index, 0);
-
-	(device, queue, graphics_queue_family_index)
-}
-
-unsafe fn create_surface(surface_create_platform: SurfaceCreatePlatform, entry: &ash::Entry, instance: &ash::Instance) -> (khr::surface::Instance, vk::SurfaceKHR) {
-	let surface_util = khr::surface::Instance::new(entry, instance);
-
-	let surface = match surface_create_platform {
-		SurfaceCreatePlatform::Win32 { hinstance, hwnd } => {
-			let win32_surface_util = khr::win32_surface::Instance::new(&entry, &instance);
-        
-            let surface = win32_surface_util.create_win32_surface(
-                &vk::Win32SurfaceCreateInfoKHR::default()
-                    .hinstance(hinstance as isize)
-                    .hwnd(hwnd as isize),
-                    None
-            ).unwrap();
-            Log::log("Created win32 vulkan surface");
-            surface
-		},
-		SurfaceCreatePlatform::Wayland { display, surface } => {
-			let wayland_surface_util = khr::wayland_surface::Instance::new(&entry, &instance);
-
-            let surface = wayland_surface_util.create_wayland_surface(
-                &vk::WaylandSurfaceCreateInfoKHR::default()
-                    .display(display.cast_mut())
-                    .surface(surface.cast_mut()),
-                None
-            ).unwrap();
-            Log::log("Created wayland vulkan surface");
-            surface
-		},
-	};
-
-	(surface_util, surface)
 }
