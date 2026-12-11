@@ -4,12 +4,15 @@ pub struct VustCreateInfo {
 	pub app_name: String,
 	/// (Major, Minor, Patch)
 	pub app_version: (u32, u32, u32),
-	pub enabled_extensions: Vec<String>,
+	pub enabled_instance_extensions: Vec<String>,
+	pub enabled_device_extensions: Vec<String>,
 	/// Function pointer to choose a physical device
 	/// 
 	/// To implement your own function, look at `PhysicalDeviceFinderFunction::Custom` for more info
 	pub physical_device_finder_function: PhysicalDeviceFinderFunction,
-	pub surface_create_platform: SurfaceCreatePlatform
+	pub surface_create_platform: SurfaceCreatePlatform,
+	pub window_size: (u32, u32),
+	pub vsync: bool
 }
 
 pub enum PhysicalDeviceFinderFunction {

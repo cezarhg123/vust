@@ -3,7 +3,7 @@ use ash::vk;
 use crate::{internal::{physical_device::PhysicalDevice, queue::Queue}, log::Log};
 
 pub struct LogicalDevice {
-	handle: ash::Device,
+	pub handle: ash::Device,
 	queue: Queue,
 
 	destroyed: bool

@@ -15,9 +15,9 @@ use ash::{khr, vk::{self, Handle}};
 use ash::ext;
 #[cfg(debug_assertions)]
 use crate::internal::debug_util::DebugUtilMessenger;
-use crate::{create_info::{SurfaceCreatePlatform, VustCreateInfo}, internal::{logical_device::LogicalDevice, physical_device::PhysicalDevice, surface::Surface}, log::Log, version::Version};
+use crate::{create_info::{SurfaceCreatePlatform, VustCreateInfo}, internal::{logical_device::LogicalDevice, physical_device::PhysicalDevice, surface::Surface, swapchain::Swapchain}, log::Log, version::Version};
 
-/// Required vulkan extensions are physical device needs to have, as well as the extensions enabled on a logical device
+/// Required vulkan extensions the physical device needs to have
 pub const REQUIRED_VK_EXTENSIONS: [&CStr; 1] = [
 	khr::swapchain::NAME
 ];
@@ -33,7 +33,9 @@ pub(crate) struct Vust {
 
 	physical_device: PhysicalDevice,
 
-	device: LogicalDevice
+	device: LogicalDevice,
+
+	swapchain: Swapchain
 }
 
 impl Vust {
@@ -58,7 +60,7 @@ impl Vust {
 					create_info.app_version.1,
 					create_info.app_version.2,
 				),
-				create_info.enabled_extensions
+				create_info.enabled_instance_extensions
 			)?;
 			Log::log("Created vulkan instance");
 
@@ -78,16 +80,31 @@ impl Vust {
 			};
 			Log::log(&format!("Using queue family: {queue_family_index}"));
 
+			let enabled_device_extensions = [
+				REQUIRED_VK_EXTENSIONS.map(|ext| ext.to_owned()).to_vec(),
+				create_info.enabled_device_extensions
+					.iter()
+					.map(|ext| CString::from_str(ext.as_str()).unwrap())
+					.collect::<Vec<CString>>()
+			].concat();
+
 			let device = LogicalDevice::new(
 				&instance,
 				&physical_device,
 				vk::PhysicalDeviceFeatures::default(),
-				&[
-					ash::khr::swapchain::NAME.to_owned()
-				],
+				&enabled_device_extensions,
 				queue_family_index
 			);
 			Log::log(&format!("Created vulkan logical device"));
+
+			let swapchain = Swapchain::new(
+				&instance,
+				&device.handle,
+				&physical_device,
+				&surface,
+				create_info.window_size,
+				create_info.vsync
+			)?;
 
 			Ok(Vust {
 				entry,
@@ -100,7 +117,9 @@ impl Vust {
 
 				physical_device,
 
-				device
+				device,
+
+				swapchain
 			})
 		}
 	}
@@ -109,6 +128,7 @@ impl Vust {
 impl Drop for Vust {
 	fn drop(&mut self) {
 		unsafe {
+			self.swapchain.destroy_swapchain();
 			self.device.destroy_device();
 			self.surface.destroy();
 			#[cfg(debug_assertions)]
